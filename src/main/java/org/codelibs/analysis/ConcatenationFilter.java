@@ -84,21 +84,19 @@ public abstract class ConcatenationFilter extends TokenFilter {
      * @throws IOException if an I/O error occurs
      */
     protected boolean processToken() throws IOException {
-        if (!isTarget()) {
-            return true;
-        }
-
-        final State previousState = captureState();
-        if (input.incrementToken()) {
-            if (isConcatenated()) {
-                concatenateTerms(previousState);
-                return processToken();
-            } else {
+        // a loop, not recursion: a document may hold any number of tokens that concatenate
+        while (isTarget()) {
+            final State previousState = captureState();
+            if (!input.incrementToken()) {
+                restoreState(previousState);
+                break;
+            }
+            if (!isConcatenated()) {
                 current = captureState();
                 restoreState(previousState);
+                break;
             }
-        } else {
-            restoreState(previousState);
+            concatenateTerms(previousState);
         }
         return true;
     }
