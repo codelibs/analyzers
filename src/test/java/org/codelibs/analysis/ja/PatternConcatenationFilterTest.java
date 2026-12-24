@@ -16,11 +16,16 @@
 package org.codelibs.analysis.ja;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
 
 import org.apache.lucene.analysis.Analyzer;
+import org.apache.lucene.analysis.TokenStream;
 import org.apache.lucene.analysis.Tokenizer;
 import org.apache.lucene.analysis.core.WhitespaceTokenizer;
+import org.apache.lucene.analysis.tokenattributes.CharTermAttribute;
 import org.apache.lucene.tests.analysis.BaseTokenStreamTestCase;
 import org.junit.Test;
 
@@ -101,6 +106,40 @@ public class PatternConcatenationFilterTest extends BaseTokenStreamTestCase {
         };
 
         assertAnalyzesTo(analyzer, "", new String[0]);
+    }
+
+    @Test
+    public void testLongRunOfTargetTokens() throws Exception {
+        final Pattern pattern = Pattern.compile("[0-9]+");
+        final Analyzer analyzer = new Analyzer() {
+            @Override
+            protected TokenStreamComponents createComponents(final String fieldName) {
+                final Tokenizer tokenizer = new WhitespaceTokenizer();
+                return new TokenStreamComponents(tokenizer, new PatternConcatenationFilter(tokenizer, pattern, pattern));
+            }
+        };
+        final int count = 10000;
+        final List<String> terms = new ArrayList<>();
+        final AtomicReference<Throwable> error = new AtomicReference<>();
+        // a small stack, so that a stack frame per concatenated token cannot fit
+        final Thread thread = new Thread(null, () -> {
+            try (TokenStream stream = analyzer.tokenStream("field", "1 ".repeat(count))) {
+                final CharTermAttribute termAtt = stream.addAttribute(CharTermAttribute.class);
+                stream.reset();
+                while (stream.incrementToken()) {
+                    terms.add(termAtt.toString());
+                }
+                stream.end();
+            } catch (final Throwable t) {
+                error.set(t);
+            }
+        }, "small-stack", 256 * 1024);
+        thread.start();
+        thread.join();
+
+        assertNull(error.get());
+        assertEquals(List.of("1".repeat(count)), terms);
+        analyzer.close();
     }
 
 }
